@@ -4,6 +4,35 @@
   "name": "Pixel Office",
   "version": "0.1.0",
   "description": "Pixel Office shows local Bots, dispatched Workers and terminal agents in Orca’s sidebar. Pixel Office 在 Orca 侧栏实时展示本机的 Bot、派工 Worker 和终端 Agent。",
+  "license": "MIT",
+  "author": {
+    "name": "Yx1aoq1",
+    "url": "https://github.com/Yx1aoq1"
+  },
+  "repository": "https://github.com/Yx1aoq1/orca-pixel-office",
+  "homepage": "https://github.com/Yx1aoq1/orca-pixel-office",
+  "icon": "docs/assets/icon.png",
+  "cover": {
+    "path": "docs/assets/cover.png",
+    "alt": "Pixel Office for Orca with three pixel desks, a black cat and the full sidebar showing live agent activity."
+  },
+  "screenshots": [
+    {
+      "path": "docs/assets/office-layouts.png",
+      "alt": "The same project in a wide panel and in narrow English and Chinese sidebars.",
+      "caption": "Project rooms at 520 px and 320 px"
+    },
+    {
+      "path": "docs/assets/desk-details.png",
+      "alt": "A Worker tooltip shows the review task, branch, model, elapsed time, source Bot and workspace shortcut.",
+      "caption": "Hover for task details and click to open the workspace"
+    },
+    {
+      "path": "docs/assets/office-gallery.png",
+      "alt": "Four room themes alongside Bot, Worker, terminal agent and cat portraits.",
+      "caption": "Project themes and character designs"
+    }
+  ],
   "engines": {
     "orca": ">=1.4.291"
   },

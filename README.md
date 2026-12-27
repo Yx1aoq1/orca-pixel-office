@@ -108,9 +108,23 @@ The plugin stores dispatch IDs and completion times in its private Orca storage.
 
 ## Install & Settings
 
-1. Download or clone the `orca-pixel-office` repository and open **Orca 1.4.291 or later**.
-2. In **Settings → Plugins → Development folders**, add the directory containing `orca-plugin.json`.
-3. Review and approve the requested permissions, then open **Pixel Office** in the right sidebar.
+Requires **Orca 1.4.291 or later**.
+
+### Install from GitHub
+
+```sh
+orca plugin install Yx1aoq1/orca-pixel-office
+```
+
+Review the permissions and run the approval command printed by Orca to finish installing.
+
+To install from the app, go to **Settings → Plugins → Add plugin → From a Git URL…** and paste `https://github.com/Yx1aoq1/orca-pixel-office`. Once indexed, you can also search for **Pixel Office** in the [community directory](https://www.onorca.dev/plugins/Yx1aoq1/orca-pixel-office). Approve the requested permissions and open **Pixel Office** in the right sidebar.
+
+### Local development
+
+Clone this repository, then add the directory containing `orca-plugin.json` under **Settings → Plugins → Development folders**. Approve the plugin to load it. Orca reloads the local copy when its files change.
+
+### Plugin settings
 
 | Setting | Default | Description |
 | --- | --- | --- |

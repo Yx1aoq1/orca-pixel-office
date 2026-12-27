@@ -108,9 +108,23 @@ HTML 面板使用 Canvas 2D 绘制像素场景，无需加载外部资源。面�
 
 ## 安装与设置
 
-1. 下载或克隆 `orca-pixel-office` 仓库，打开 **Orca 1.4.291 或更高版本**。
-2. 在「设置 → 插件 → 开发文件夹」中添加包含 `orca-plugin.json` 的目录。
-3. 查看并批准所需权限，然后在右侧栏打开 **Pixel Office**。
+需要 **Orca 1.4.291 或更高版本**。
+
+### 从 GitHub 安装
+
+```sh
+orca plugin install Yx1aoq1/orca-pixel-office
+```
+
+查看 Orca 列出的权限，确认后执行它返回的授权命令，完成安装。
+
+也可以在 Orca 中选择「设置 → 插件 → 添加插件 → 从 Git URL 安装…」（Settings → Plugins → Add plugin → From a Git URL…），粘贴 `https://github.com/Yx1aoq1/orca-pixel-office`。[社区目录](https://www.onorca.dev/plugins/Yx1aoq1/orca-pixel-office)收录后，也可以直接搜索 **Pixel Office**。批准所需权限后，在右侧栏打开 **Pixel Office**。
+
+### 本地开发
+
+克隆本仓库，在「设置 → 插件 → 开发文件夹」中添加包含 `orca-plugin.json` 的目录，批准权限后即可加载。修改本地文件时，Orca 会自动重新加载插件。
+
+### 插件设置
 
 | 设置 | 默认值 | 说明 |
 | --- | --- | --- |
