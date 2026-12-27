@@ -1,0 +1,97 @@
+{
+  "manifestVersion": 2,
+  "id": "pixel-office",
+  "name": "Pixel Office",
+  "version": "0.1.0",
+  "description": "Pixel Office shows local Bots, dispatched Workers and terminal agents in Orca’s sidebar. Pixel Office 在 Orca 侧栏实时展示本机的 Bot、派工 Worker 和终端 Agent。",
+  "engines": {
+    "orca": ">=1.4.291"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "pixel-office",
+        "title": "Pixel Office",
+        "icon": "bot",
+        "entry": "src/panel.ts",
+        "ui": "html",
+        "whenHidden": "keep"
+      }
+    ],
+    "events": [
+      {
+        "on": "agent.status.changed"
+      },
+      {
+        "on": "workspace.changed"
+      },
+      {
+        "on": "workspace.created"
+      },
+      {
+        "on": "workspace.removed"
+      }
+    ],
+    "hooks": [
+      {
+        "event": "agent.tool.before"
+      },
+      {
+        "event": "agent.tool.after"
+      }
+    ],
+    "settings": [
+      {
+        "key": "language",
+        "title": "Language · 语言",
+        "description": "auto follows your browser. Choose zh-CN for Chinese or en for English. 自动跟随浏览器，也可指定中文或英文。",
+        "type": "string",
+        "enum": [
+          "auto",
+          "zh-CN",
+          "en"
+        ],
+        "default": "auto"
+      },
+      {
+        "key": "completedRetentionMinutes",
+        "title": "Keep finished or failed desks (minutes) · 完工或失败后保留工位的分钟数",
+        "type": "integer",
+        "minimum": 0,
+        "default": 15
+      },
+      {
+        "key": "showTerminalAgents",
+        "title": "Show terminal agents · 显示普通终端 Agent",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "showIdleStaff",
+        "title": "Show idle terminals in active projects · 显示活跃项目中的闲置终端",
+        "type": "boolean",
+        "default": false
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "workspace:write"
+    },
+    {
+      "kind": "agent:read"
+    },
+    {
+      "kind": "storage:own"
+    },
+    {
+      "kind": "settings:own"
+    }
+  ]
+}
