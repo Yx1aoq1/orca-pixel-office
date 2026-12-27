@@ -1,7 +1,7 @@
 import { languageSetting } from './shared/i18n'
 import { actionLifetimeMs, activitySource, toolAction } from './worker/activity'
 import type { Disposable, OrcaWorkerApi } from 'orca/worker'
-import { cli, type ReadCli } from './worker/cli'
+import { cli, cliCategory, type ReadCli } from './worker/cli'
 import { botSource } from './worker/bots'
 import { Sessions, merge, seated, type Space } from './worker/roster'
 import type { Seat, Studio, Action, Status } from './shared/protocol'
@@ -27,9 +27,27 @@ export async function start(orca: OrcaWorkerApi, read?: ReadCli) {
     controller.abort()
     for (const resource of resources) resource.dispose()
   }
+  // 同类命令会按 Bot 并发执行。整轮结束再确认恢复，避免一次成功掩盖另一条持续失败。
+  const previousErrors = new Map<string, Set<string | number>>()
+  const errors = new Map<string, Set<string | number>>()
+  function observe(command: string) {
+    const started = Date.now()
+    const codes = errors.get(command) ?? new Set<string | number>()
+    errors.set(command, codes)
+    return (code: string | number, bytes = 0) => {
+      if (disposed || codes.has(code)) return
+      codes.add(code)
+      if (!previousErrors.get(command)?.has(code))
+        orca.log?.(`${command} code=${code} ${Date.now() - started}ms ${bytes}B`)
+    }
+  }
   const query: ReadCli = async <T>(args: string[]) => {
     if (disposed) return undefined
-    return read ? read<T>(args) : cli<T>(args, undefined, controller.signal)
+    const failed = observe(cliCategory(args))
+    if (!read) return cli<T>(args, undefined, controller.signal, failed)
+    const result = await read<T>(args)
+    if (result === undefined) failed('UNAVAILABLE')
+    return result
   }
   const source = botSource(query)
   const sessions = new Sessions()
@@ -206,6 +224,7 @@ export async function start(orca: OrcaWorkerApi, read?: ReadCli) {
       .catch(() => {
         partial = true
       })
+    const botsFailed = observe('bot collection')
     const bots = await source
       .list(
         minutes(),
@@ -218,7 +237,10 @@ export async function start(orca: OrcaWorkerApi, read?: ReadCli) {
           post()
         }
       )
-      .catch(() => ({ seats: [], degraded: true }))
+      .catch(() => {
+        botsFailed('COLLECTION_FAILED')
+        return { seats: [], degraded: true }
+      })
     if (disposed) return state()
     await host
     if (disposed) return state()
@@ -262,10 +284,19 @@ export async function start(orca: OrcaWorkerApi, read?: ReadCli) {
   }
   function refresh() {
     if (disposed) return Promise.resolve(state())
-    if (!running)
-      running = collect().finally(() => {
-        running = undefined
-      })
+    if (!running) {
+      const failed = observe('refresh')
+      running = collect()
+        .catch((error) => {
+          failed('REFRESH_FAILED')
+          throw error
+        })
+        .finally(() => {
+          for (const [command, codes] of errors) previousErrors.set(command, codes)
+          errors.clear()
+          running = undefined
+        })
+    }
     return running
   }
   resources.push(
@@ -336,7 +367,7 @@ export async function start(orca: OrcaWorkerApi, read?: ReadCli) {
     if (disposed || timer) return
     timer = setTimeout(() => {
       timer = undefined
-      void refresh().catch(() => orca.log('刷新失败'))
+      void refresh().catch(() => {}) // refresh 已统一记录异常
     }, 300)
   }
   resources.push(

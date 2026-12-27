@@ -1,6 +1,6 @@
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import { focusMessage, reminders } from '../panel/presentation'
-import { cli, type ReadCli } from '../worker/cli'
+import { cli, cliCategory, resolveCli, type ReadCli } from '../worker/cli'
 import { botSource } from '../worker/bots'
 import * as main from '../worker'
 
@@ -488,5 +488,141 @@ test('language 设置变化时 worker 立即推送新语言快照', async () => 
     assert.equal((worker.posts.at(-1)?.payload as { language?: string })?.language, 'zh-CN')
   } finally {
     await worker.deactivate()
+  }
+})
+
+test('resolveCli 按 ORCA_CLI_COMMAND、ORCA_APP_RESOURCES_PATH 与平台候选顺序解析并安全回退', () => {
+  assert.equal(
+    resolveCli(
+      { ORCA_CLI_COMMAND: '  /fictional/custom/orca  ', ORCA_APP_RESOURCES_PATH: '/fictional/app/resources' },
+      'darwin',
+      () => true
+    ),
+    '/fictional/custom/orca'
+  )
+  assert.equal(
+    resolveCli(
+      { ORCA_CLI_COMMAND: '   ', ORCA_APP_RESOURCES_PATH: '/fictional/app/resources' },
+      'linux',
+      (file) => file === '/fictional/app/resources/bin/orca'
+    ),
+    '/fictional/app/resources/bin/orca'
+  )
+  assert.equal(
+    resolveCli(
+      { ORCA_APP_RESOURCES_PATH: '/fictional/mac/resources' },
+      'darwin',
+      (file) => file === '/fictional/mac/resources/bin/orca'
+    ),
+    '/fictional/mac/resources/bin/orca'
+  )
+  const winRoot = 'C:\\Fictional\\Orca\\resources'
+  assert.equal(
+    resolveCli(
+      { ORCA_APP_RESOURCES_PATH: winRoot },
+      'win32',
+      (file) => file === `${winRoot}\\bin\\orca.exe` || file === `${winRoot}\\bin\\orca.cmd`
+    ),
+    `${winRoot}\\bin\\orca.exe`
+  )
+  assert.equal(
+    resolveCli(
+      { ORCA_APP_RESOURCES_PATH: winRoot },
+      'win32',
+      (file) => file === `${winRoot}\\bin\\orca.cmd` || file === `${winRoot}\\bin\\orca`
+    ),
+    `${winRoot}\\bin\\orca.cmd`
+  )
+  assert.equal(
+    resolveCli(
+      { ORCA_APP_RESOURCES_PATH: winRoot },
+      'win32',
+      (file) => file === `${winRoot}\\bin\\orca`
+    ),
+    `${winRoot}\\bin\\orca`
+  )
+  let checked = false
+  assert.equal(
+    resolveCli(
+      { ORCA_APP_RESOURCES_PATH: 'relative/resources' },
+      'darwin',
+      () => {
+        checked = true
+        return true
+      }
+    ),
+    'orca'
+  )
+  assert.equal(checked, false)
+  assert.equal(
+    resolveCli({ ORCA_APP_RESOURCES_PATH: 'relative\\resources' }, 'win32', () => true),
+    'orca'
+  )
+  assert.equal(
+    resolveCli({ ORCA_APP_RESOURCES_PATH: '/fictional/app/resources' }, 'darwin', () => false),
+    'orca'
+  )
+  assert.equal(resolveCli({}, 'darwin', () => false), 'orca')
+})
+
+test('cliCategory 仅返回固定命令类别且不泄露参数或路径', () => {
+  const cases: [string[], string][] = [
+    [['bot', 'list'], 'bot list'],
+    [['bot', 'work', 'list', '--bot', 'secret-bot'], 'bot work list'],
+    [['bot', 'item', 'list', '--bot', 'secret-bot'], 'bot item list'],
+    [['bot', 'chats', 'open', '--chat', 'chat-999'], 'bot chats open'],
+    [['bot', 'chats', '--bot', 'secret-bot'], 'bot chats'],
+    [['orchestration', 'worker-show', '--id', 'ctx_secret'], 'orchestration worker-show'],
+    [['orchestration', 'worker-read', '--id', 'ctx_secret'], 'orchestration worker-read'],
+    [['orchestration', 'task-list', '--run', 'run_secret', '--full'], 'orchestration task-list'],
+    [['orchestration', 'brief', '--id', 'ctx_secret'], 'orchestration brief'],
+    [['unknown', '/fictional/users/alex/secret', '--token', 'tok_123'], 'cli'],
+    [[], 'cli']
+  ]
+  for (const [args, expected] of cases) {
+    const category = cliCategory(args)
+    assert.equal(category, expected)
+    assert.equal(category.includes('secret'), false)
+    assert.equal(category.includes('/'), false)
+    assert.equal(category.includes('tok_123'), false)
+  }
+})
+
+test('Windows .cmd 拒绝含双引号、百分号或换行符的参数', async () => {
+  const cp = (await import('node:child_process' as string)) as {
+    execFileSync(
+      file: string,
+      args: string[],
+      options: { encoding: 'utf8' }
+    ): string
+  }
+  const proc = (await import('node:process' as string)) as { execPath: string }
+  const cliUrl = new URL('../worker/cli.ts', import.meta.url).href
+  const script = `
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
+    const { cli } = await import(${JSON.stringify(cliUrl)});
+    const results = [];
+    for (const bad of ['arg"quote', 'arg%TEMP%', 'arg\\nline', 'arg\\rline']) {
+      const codes = [];
+      const res = await cli(['bot', 'list', bad], 'C:\\\\Fictional\\\\bin\\\\orca.cmd', undefined, (code, bytes) => {
+        codes.push([code, bytes]);
+      });
+      results.push({ res: res ?? null, codes });
+    }
+    const badPathCodes = [];
+    const badPathRes = await cli(['bot', 'list'], 'C:\\\\Fictional"Bad\\\\orca.cmd', undefined, (code, bytes) => {
+      badPathCodes.push([code, bytes]);
+    });
+    results.push({ res: badPathRes ?? null, codes: badPathCodes });
+    console.log(JSON.stringify(results));
+  `
+  const out = cp.execFileSync(proc.execPath, ['--input-type=module', '-e', script], {
+    encoding: 'utf8'
+  })
+  const parsed = JSON.parse(out) as { res: unknown; codes: [string, number][] }[]
+  assert.equal(parsed.length, 5)
+  for (const item of parsed) {
+    assert.equal(item.res, null)
+    assert.deepEqual(item.codes, [['EINVAL', 0]])
   }
 })

@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "pixel-office",
   "name": "Pixel Office",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Pixel Office shows local Bots, dispatched Workers and terminal agents in Orca’s sidebar. Pixel Office 在 Orca 侧栏实时展示本机的 Bot、派工 Worker 和终端 Agent。",
   "license": "MIT",
   "author": {

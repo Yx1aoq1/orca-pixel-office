@@ -614,3 +614,145 @@ test('生产快照 revision 跨项目选择、刷新和事件推送严格递增�
     deactivate()
   }
 })
+
+test('CLI 错误日志脱敏且连续轮次去重，恢复后复报，正常轮次零冗余日志', async () => {
+  const proc = (await import('node:process' as string)) as { env: Record<string, string | undefined> }
+  const previousCli = proc.env.ORCA_CLI_COMMAND
+  const missingCli = '/fictional/missing/alex/orca-cli'
+  const logs: string[] = []
+  const events = new Map<string, (event?: unknown) => unknown>()
+  const on = (name: string, fn: (event?: unknown) => unknown) => {
+    events.set(name, fn)
+    return {
+      dispose() {
+        events.delete(name)
+      }
+    }
+  }
+  try {
+    proc.env.ORCA_CLI_COMMAND = missingCli
+    await start({
+      log: (line: string) => logs.push(line),
+      panels: { handle: on, post: () => {} },
+      settings: { get: async () => ({}), onDidChange: (fn: () => void) => on('settings', fn) },
+      storage: { get: async () => null, set: async () => {} },
+      events: { on },
+      hooks: { on },
+      host: {
+        async call(name: string) {
+          if (name === 'workspace.list') return { workspaces: [] }
+          if (name === 'agents.list') return { agents: [] }
+          throw Error('refused')
+        }
+      }
+    } as unknown as OrcaWorkerApi)
+    const refresh = () => events.get('refresh')!() as Promise<Studio>
+    const round1 = await refresh()
+    assert.equal(round1.warning, 'Bot CLI')
+    assert.equal(logs.length, 1)
+    assert.match(logs[0], /^bot list code=ENOENT \d+ms 0B$/)
+    assert.equal(logs[0].includes(missingCli), false)
+    assert.equal(logs[0].includes('alex'), false)
+
+    // 连续第二轮相同 ENOENT 不重复输出日志
+    const round2 = await refresh()
+    assert.equal(round2.warning, 'Bot CLI')
+    assert.equal(logs.length, 1)
+  } finally {
+    deactivate()
+    if (previousCli === undefined) delete proc.env.ORCA_CLI_COMMAND
+    else proc.env.ORCA_CLI_COMMAND = previousCli
+  }
+
+  // 验证恢复后复报、正常轮次零冗余、以及局部降级与整轮异常区分
+  const mockLogs: string[] = []
+  let failList = false
+  let failWork = false
+  let throwPost = false
+  const read: ReadCli = async <T>(args: string[]) => {
+    if (args[1] === 'list') return (failList ? undefined : { bots: [lead] }) as T
+    if (args[1] === 'work') return (failWork ? undefined : { items: [] }) as T
+    if (args[1] === 'item') return { items: [] } as T
+    if (args[1] === 'chats') return { chats: [] } as T
+    return undefined
+  }
+  const mockEvents = new Map<string, (event?: unknown) => unknown>()
+  const mockOn = (name: string, fn: (event?: unknown) => unknown) => {
+    mockEvents.set(name, fn)
+    return {
+      dispose() {
+        mockEvents.delete(name)
+      }
+    }
+  }
+  await start(
+    {
+      log: (line: string) => mockLogs.push(line),
+      panels: {
+        handle: mockOn,
+        post: () => {
+          if (throwPost) throw Error('post_boom')
+        }
+      },
+      settings: { get: async () => ({}), onDidChange: (fn: () => void) => mockOn('settings', fn) },
+      storage: { get: async () => null, set: async () => {} },
+      events: { on: mockOn },
+      hooks: { on: mockOn },
+      host: {
+        async call(name: string) {
+          if (name === 'workspace.list') return { workspaces: [] }
+          if (name === 'agents.list') return { agents: [] }
+          throw Error('refused')
+        }
+      }
+    } as unknown as OrcaWorkerApi,
+    read
+  )
+  const originalNow = Date.now
+  let now = originalNow()
+  Date.now = () => now
+  try {
+    const refresh = () => mockEvents.get('refresh')!() as Promise<Studio>
+    // 正常轮次零冗余日志
+    assert.equal((await refresh()).warning, undefined)
+    assert.deepEqual(mockLogs, [])
+
+    // 连续两轮失败仅报 1 条，恢复后再次失败会重新上报 1 条
+    failList = true
+    now += 31000
+    assert.equal((await refresh()).warning, 'Bot CLI')
+    now += 31000
+    assert.equal((await refresh()).warning, 'Bot CLI')
+    assert.equal(mockLogs.length, 1)
+    assert.match(mockLogs[0], /^bot list code=UNAVAILABLE \d+ms 0B$/)
+
+    failList = false
+    now += 31000
+    assert.equal((await refresh()).warning, undefined)
+    assert.equal(mockLogs.length, 1)
+
+    failList = true
+    now += 31000
+    assert.equal((await refresh()).warning, 'Bot CLI')
+    assert.equal(mockLogs.length, 2)
+    assert.match(mockLogs[1], /^bot list code=UNAVAILABLE \d+ms 0B$/)
+
+    // 恢复 list 后仅单项 work 失败（局部降级），与整轮异常（COLLECTION_FAILED）清晰区分
+    failList = false
+    failWork = true
+    now += 31000
+    const partial = await refresh()
+    assert.equal(partial.warning, 'Bot CLI')
+    assert.equal(partial.seats.length, 1)
+    assert.match(mockLogs[2], /^bot work list code=UNAVAILABLE \d+ms 0B$/)
+
+    failWork = false
+    throwPost = true
+    now += 31000
+    await assert.rejects(() => refresh())
+    assert.match(mockLogs[3], /^refresh code=REFRESH_FAILED \d+ms 0B$/)
+  } finally {
+    Date.now = originalNow
+    deactivate()
+  }
+})

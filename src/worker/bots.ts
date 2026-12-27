@@ -92,7 +92,8 @@ export function botSource(read: ReadCli = cli) {
   let directory: { bots: Bot[]; until: number } | undefined
   let finished: Finished = {}
   function invalidate() {
-    directory = undefined
+    // 失效只要求下轮重查。读取失败时仍可展示上次确认的常驻 Bot。
+    if (directory) directory.until = 0
     directoryChats.clear()
   }
   return {
@@ -106,16 +107,17 @@ export function botSource(read: ReadCli = cli) {
       publish?: (seats: Seat[]) => void
     ) {
       let degraded = false
-      const bots =
-        directory && directory.until > Date.now()
-          ? directory.bots
-          : (await read<{ bots: Bot[] }>(['bot', 'list']))?.bots
-      if (Array.isArray(bots) && directory?.bots !== bots)
-        directory = {
-          bots: bots.map(({ id, name, agent, paused }) => ({ id, name, agent, paused })),
-          until: Date.now() + 30000
-        }
-      if (!Array.isArray(bots)) return { seats: [], degraded: true }
+      if (!directory || directory.until <= Date.now()) {
+        const result = await read<{ bots: Bot[] }>(['bot', 'list'])
+        if (Array.isArray(result?.bots)) {
+          directory = {
+            bots: result.bots.map(({ id, name, agent, paused }) => ({ id, name, agent, paused })),
+            until: Date.now() + 30000
+          }
+        } else degraded = true
+      }
+      if (!directory) return { seats: [], degraded: true }
+      const { bots } = directory
       const next: Finished = {}
       // 区分任务存在但无完成时间、查不到任务和请求失败。只有第一种允许估算。
       const runTasks = new Map<string, Promise<Map<string, number | undefined> | undefined>>()

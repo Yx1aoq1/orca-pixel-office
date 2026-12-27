@@ -134,3 +134,102 @@ test('派工首次推送先于模型响应，Bot 目录缓存可失效', async (
   await source.list(15, async () => {})
   assert.equal(calls, 2)
 })
+
+test('botSource 冷启动失败返回空并降级，暖失败保留上次常驻 Bot，成功空数组正常清空', async () => {
+  let listResult: { bots: { id: string; name: string; agent: string }[] } | undefined = undefined
+  const read: ReadCli = async <T>(args: string[]) => {
+    if (args[1] === 'list') return listResult as T
+    if (args[1] === 'work') return { items: [] } as T
+    if (args[1] === 'item') return { items: [] } as T
+    if (args[1] === 'chats') return { chats: [] } as T
+    return undefined
+  }
+  const original = Date.now
+  try {
+    let time = original()
+    Date.now = () => time
+    const source = botSource(read)
+
+    // 冷启动首次 bot list 失败
+    const cold = await source.list(15, async () => {})
+    assert.deepEqual(cold, { seats: [], degraded: true })
+
+    // 恢复成功后拿到常驻 Bot 快照
+    listResult = {
+      bots: [
+        { id: 'bot-a', name: '灯塔甲', agent: 'codex' },
+        { id: 'bot-b', name: '灯塔乙', agent: 'claude' }
+      ]
+    }
+    const warm = await source.list(15, async () => {})
+    assert.equal(warm.degraded, false)
+    assert.deepEqual(
+      warm.seats.map((s) => s.id),
+      ['bot-a', 'bot-b']
+    )
+
+    // invalidate 后 bot list 失败，应保留上次常驻 Bot 并标 degraded
+    listResult = undefined
+    source.invalidate()
+    const invalidated = await source.list(15, async () => {})
+    assert.equal(invalidated.degraded, true)
+    assert.deepEqual(
+      invalidated.seats.map((s) => s.id),
+      ['bot-a', 'bot-b']
+    )
+
+    // TTL 过期后 bot list 仍然失败，继续保留上次常驻 Bot 并标 degraded
+    time += 31000
+    const expired = await source.list(15, async () => {})
+    assert.equal(expired.degraded, true)
+    assert.deepEqual(
+      expired.seats.map((s) => s.id),
+      ['bot-a', 'bot-b']
+    )
+
+    // bot list 成功返回空数组时，正常清空所有 Bot 且无降级
+    listResult = { bots: [] }
+    const cleared = await source.list(15, async () => {})
+    assert.deepEqual(cleared, { seats: [], degraded: false })
+  } finally {
+    Date.now = original
+  }
+})
+
+test('botSource 单项 Bot 查询失败时标降级并保留其余 Bot 完整数据', async () => {
+  const read: ReadCli = async <T>(args: string[]) => {
+    const botName = args.at(-1)
+    if (args[1] === 'list') {
+      return {
+        bots: [
+          { id: 'bot-a', name: '灯塔甲', agent: 'codex' },
+          { id: 'bot-b', name: '灯塔乙', agent: 'claude' }
+        ]
+      } as T
+    }
+    if (args[1] === 'work') {
+      if (botName === '灯塔甲') return undefined
+      return {
+        items: [{ dispatchId: 'job-b', title: '巡检', agent: 'claude', state: 'working', startedAt: 1 }]
+      } as T
+    }
+    if (args[1] === 'item') {
+      if (botName === '灯塔甲') return undefined
+      return { items: [{ title: '待确认', status: 'needs_you', updatedAt: 10 }] } as T
+    }
+    if (args[1] === 'chats') return { chats: [] } as T
+    if (args[1] === 'worker-show') {
+      return { settings: { runtime: { model: 'claude-4-sonnet', effort: 'medium' } } } as T
+    }
+    return undefined
+  }
+  const source = botSource(read)
+  const result = await source.list(15, async () => {})
+  assert.equal(result.degraded, true)
+  assert.deepEqual(
+    result.seats.map((s) => s.id),
+    ['bot-a', 'bot-b', 'job-b']
+  )
+  assert.deepEqual(result.seats[1].needs, ['待确认'])
+  assert.equal(result.seats[2].model, 'claude-4-sonnet')
+})
